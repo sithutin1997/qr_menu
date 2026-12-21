@@ -1,0 +1,20 @@
+# Production: runs a prebuilt image from the registry, nothing is built here.
+#   docker compose pull && docker compose up -d
+# Next to this file on the server:
+#   .env     Compose settings (see .env.prod.example)
+#   api.env  API variables and secrets (see api.env.prod.example)
+name: qr-menu-prod
+
+services:
+  api:
+    image: ${API_IMAGE:?set API_IMAGE in .env}:${TAG:?set TAG in .env}
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: ./api.env
+    environment:
+      PORT: 3000
+    ports:
+      - "${API_PORT:-3000}:3000"
+    security_opt:
+      - no-new-privileges:true

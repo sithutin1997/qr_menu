@@ -1,0 +1,27 @@
+# Keeps these out of the image build. The build context is this folder.
+
+# Installed and built inside the image instead
+**/node_modules
+dist
+build
+coverage
+.nyc_output
+*.tsbuildinfo
+
+# Secrets must never end up in an image
+**/.env
+**/.env.*
+**/*.env
+**/*.pem
+**/*.key
+
+# Not needed in the image
+.git
+.gitignore
+.vscode
+.idea
+**/.DS_Store
+**/*.log
+*.md
+Dockerfile*
+.dockerignore

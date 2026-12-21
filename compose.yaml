@@ -1,0 +1,47 @@
+# Development: docker compose up --build
+name: qr-menu
+
+services:
+  api:
+    build:
+      context: ./qr_menu_api
+      target: development
+    init: true
+    # API's own variables and secrets (see qr_menu_api/.env.example)
+    env_file:
+      - path: ./qr_menu_api/.env
+        required: false
+    # These override the file: inside Docker the database host is "db", not localhost
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://qrmenu:qrmenu@db:5432/qrmenu
+    ports:
+      - "${API_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    # Only source is mounted, so the container keeps its own Linux node_modules.
+    # After changing package.json or config files, run with --build again.
+    volumes:
+      - ./qr_menu_api/src:/app/src
+      - ./qr_menu_api/test:/app/test
+
+  db:
+    # Keep the major version the same as production
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: qrmenu
+      POSTGRES_PASSWORD: qrmenu # local only
+      POSTGRES_DB: qrmenu
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432" # for database apps on your Mac
+    volumes:
+      - db-data:/var/lib/postgresql # Postgres 18+ path; 17 and below use /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qrmenu -d qrmenu"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  db-data: # `docker compose down -v` deletes it

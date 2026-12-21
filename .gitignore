@@ -1,0 +1,34 @@
+# Applies to every project in this repository.
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+.next/
+out/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+# Env files: real values are never committed, the .example templates are
+.env
+.env.*
+*.env
+!*.example
+
+# Keys and certificates
+*.pem
+*.key
+
+# Logs
+*.log
+logs/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
