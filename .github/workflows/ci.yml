@@ -1,0 +1,63 @@
+# Lint, test and build the API.
+# Runs on pull requests into staging or main, and is reused by both deploy
+# workflows before they build an image.
+name: CI
+
+on:
+  pull_request:
+    branches: [staging, main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    name: API checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: qr_menu_api
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # keep in step with the Dockerfile's node image
+          cache: npm
+          cache-dependency-path: qr_menu_api/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint:check
+      - run: npm test
+      - run: npm run test:e2e
+      - run: npm run build
+
+  # Feature branches start from main and are PR'd into staging and main separately.
+  # If one picked up staging's commits (branched from staging, or staging merged into it),
+  # its PR into main would ship other, unreleased features: block that.
+  # Relies on PRs into staging being squash merged, so a feature's own commits never land on staging.
+  staging-leak:
+    name: No staging-only commits
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0 # all branches, to compare with main and staging
+
+      - name: Check the PR has no commits that are only on staging
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify -q origin/staging > /dev/null; then
+            echo "No staging branch yet, nothing to check"
+            exit 0
+          fi
+          leaked=$(comm -12 <(git rev-list origin/main..HEAD | sort) <(git rev-list origin/main..origin/staging | sort))
+          if [ -n "$leaked" ]; then
+            echo "::error::This PR brings in commits that are only on staging, so it would ship features not meant for production. Start the branch from main and never merge staging into it."
+            printf '%s\n' "$leaked" | xargs git log --no-walk --format='  %h %s'
+            exit 1
+          fi
+          echo "OK: no staging-only commits"

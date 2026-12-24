@@ -1,0 +1,96 @@
+# Shared deploy step, called by deploy-staging.yml and deploy-production.yml.
+# No SSH: signs in to AWS with GitHub OIDC (no stored AWS keys), then runs
+# scripts/server-deploy.sh on the instance through SSM Run Command and waits for it.
+name: Deploy (shared)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: staging or production
+        required: true
+        type: string
+      tag:
+        description: Image tag to run, e.g. sha-<commit> or 1.2.0
+        required: true
+        type: string
+      aws-role-arn:
+        description: IAM role GitHub assumes for this environment
+        required: true
+        type: string
+      instance-id:
+        description: EC2 instance to deploy to, e.g. i-0123456789abcdef0
+        required: true
+        type: string
+      deploy-path:
+        description: Folder on the server holding .env and api.env
+        required: false
+        type: string
+        default: /opt/qr-menu
+
+jobs:
+  deploy:
+    name: ${{ inputs.environment }} ← ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    # One deploy per server at a time; a newer queued deploy replaces an older queued one
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      INSTANCE_ID: ${{ inputs.instance-id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            compose.prod.yaml
+            scripts/server-deploy.sh
+          sparse-checkout-cone-mode: false
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ inputs.aws-role-arn }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Run deploy script on the instance
+        env:
+          DEPLOY_PATH: ${{ inputs.deploy-path }}
+          # This run's token: it stops working when the job ends, and the server logs out after pulling
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+
+          # The script with its inputs on top, sent as one base64 blob so nothing needs quoting
+          {
+            printf 'DEPLOY_PATH=%q\nTAG=%q\nGHCR_USER=%q\nGHCR_TOKEN=%q\nCOMPOSE_B64=%q\n' \
+              "$DEPLOY_PATH" "$TAG" "$GHCR_USER" "$GHCR_TOKEN" "$(base64 -w0 compose.prod.yaml)"
+            cat scripts/server-deploy.sh
+          } | base64 -w0 > payload.b64
+          jq -n --arg cmd "echo $(cat payload.b64) | base64 -d | bash" \
+            '{commands: [$cmd], executionTimeout: ["600"]}' > params.json
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "qr-menu ${{ inputs.environment }} $TAG" \
+            --timeout-seconds 60 \
+            --parameters file://params.json \
+            --query Command.CommandId --output text)
+          rm -f payload.b64 params.json
+          echo "SSM command $CMD_ID sent to $INSTANCE_ID"
+
+          STATUS=Pending
+          for _ in $(seq 1 130); do # up to ~11 minutes
+            sleep 5
+            STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2> /dev/null || echo Pending)
+            case "$STATUS" in Pending|InProgress|Delayed|Cancelling) ;; *) break ;; esac
+          done
+
+          echo "::group::Server output"
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          echo "::endgroup::"
+
+          [ "$STATUS" = Success ] || { echo "::error::Deploy on $INSTANCE_ID ended with status $STATUS (see Server output)"; exit 1; }

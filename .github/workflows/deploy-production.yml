@@ -1,0 +1,139 @@
+# Manual production release from the main branch.
+# Actions tab > "Deploy to production" > Run workflow (branch: main) > version, e.g. 1.3.0
+#
+# New version: runs CI on main, builds the image, tags it 1.3.0, creates the
+# GitHub release api-v1.3.0 (notes list the PRs since the last release), deploys.
+# Rollback: run it with a version that was already released, e.g. 1.2.0.
+# Nothing is rebuilt; that image is deployed again.
+#
+# Merging into main does not deploy anything by itself.
+name: Deploy to production
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 1.3.0. Give an earlier released version to roll back to it."
+        required: true
+        type: string
+
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/qr-menu-api
+
+jobs:
+  prepare:
+    name: Check version
+    # "Run workflow" lets you pick any branch: only main goes to production
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      mode: ${{ steps.check.outputs.mode }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: New release or rollback?
+        id: check
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like 1.2.3, got '$VERSION'"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "::notice::$VERSION was already released: redeploying it (rollback)"
+            echo "mode=rollback" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Releasing main ($GITHUB_SHA) as $VERSION"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          fi
+
+  ci:
+    needs: prepare
+    if: needs.prepare.outputs.mode == 'release'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build image and create release
+    needs: [prepare, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and its git tag
+      packages: write # push to ghcr.io
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: ./qr_menu_api
+          target: production
+          platforms: ${{ vars.PLATFORM || 'linux/amd64' }} # see deploy-staging.yml
+          push: true
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RELEASE="api-v$VERSION"
+          if gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $RELEASE already exists (earlier run), keeping it"
+          else
+            gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "API $VERSION" --generate-notes
+          fi
+
+      # Last, so the version tag only exists once the image and release both do
+      - name: Tag image with the version
+        run: docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE:sha-$GITHUB_SHA"
+
+  deploy:
+    name: Deploy
+    needs: [prepare, build]
+    # Runs after a successful build, or straight away for a rollback (build skipped)
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.prepare.outputs.mode == 'rollback' || needs.build.result == 'success')
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read
+      packages: read # the server pulls the image with this run's token
+      id-token: write # sign in to AWS with OIDC
+    with:
+      environment: production
+      tag: ${{ needs.prepare.outputs.version }}
+      aws-role-arn: ${{ vars.PROD_AWS_ROLE_ARN }}
+      instance-id: ${{ vars.PROD_INSTANCE_ID }}
