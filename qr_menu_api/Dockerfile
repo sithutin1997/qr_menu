@@ -30,12 +30,17 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
 FROM base AS production
 ENV NODE_ENV=production
+# Keeps npm's upgrade notice out of the deploy log when it runs db:deploy
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY package.json ./
+# What `npm run db:deploy` needs to apply migrations from this image
+COPY package.json prisma.config.ts ./
+COPY migrations ./migrations
+COPY src/prisma ./src/prisma
 USER node
 EXPOSE 3000
-# Update the path if GET / is removed or a global prefix is added
+# Update the path if a global prefix is added
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-3000}/" || exit 1
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-3000}/health" || exit 1
 CMD ["node", "dist/main"]
