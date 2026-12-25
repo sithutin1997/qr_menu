@@ -32,6 +32,9 @@ FROM base AS production
 ENV NODE_ENV=production
 # Keeps npm's upgrade notice out of the deploy log when it runs db:deploy
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+# Amazon RDS certificate authorities, so DATABASE_URL can use sslmode=verify-full
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/rds-global-bundle.pem
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 # What `npm run db:deploy` needs to apply migrations from this image
