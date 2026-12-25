@@ -15,6 +15,24 @@ jobs:
   api:
     name: API checks
     runs-on: ubuntu-latest
+    # Real Postgres for the e2e tests. Keep the major version the same as compose.yaml and production.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: qrmenu
+          POSTGRES_PASSWORD: qrmenu
+          POSTGRES_DB: qrmenu
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U qrmenu -d qrmenu"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # The e2e setup creates this database and applies the migrations
+      TEST_DATABASE_URL: postgres://qrmenu:qrmenu@localhost:5432/qrmenu_test
     defaults:
       run:
         working-directory: qr_menu_api
