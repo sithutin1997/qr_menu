@@ -45,15 +45,14 @@ describe('parseConfig', () => {
     expect((error as Error).message).toMatch(/DATABASE_URL[\s\S]*PORT/);
   });
 
-  it.each([
-    'not a url',
-    'mysql://qrmenu:qrmenu@localhost:3306/qrmenu',
-    '',
-  ])('rejects DATABASE_URL=%j', (value) => {
-    const error = parseError({ DATABASE_URL: value });
+  it.each(['not a url', 'mysql://qrmenu:qrmenu@localhost:3306/qrmenu', ''])(
+    'rejects DATABASE_URL=%j',
+    (value) => {
+      const error = parseError({ DATABASE_URL: value });
 
-    expect((error as InvalidConfigError).variables).toEqual(['DATABASE_URL']);
-  });
+      expect((error as InvalidConfigError).variables).toEqual(['DATABASE_URL']);
+    },
+  );
 
   it.each(['0', '65536', '3.5', 'abc', ''])('rejects PORT=%j', (value) => {
     const error = parseError({ DATABASE_URL: databaseUrl, PORT: value });
