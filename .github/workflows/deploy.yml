@@ -73,7 +73,9 @@ jobs:
               "$DEPLOY_PATH" "$TAG" "$MIGRATE" "$GHCR_USER" "$GHCR_TOKEN" "$(base64 -w0 compose.prod.yaml)"
             cat scripts/server-deploy.sh
           } | base64 -w0 > payload.b64
-          jq -n --arg cmd "echo $(cat payload.b64) | base64 -d | bash" \
+          # The script goes in as an argument, not on stdin: a command in it that reads
+          # stdin (docker compose run) would swallow the rest and the deploy would end early
+          jq -n --arg cmd "bash -c \"\$(echo $(cat payload.b64) | base64 -d)\"" \
             '{commands: [$cmd], executionTimeout: ["600"]}' > params.json
 
           CMD_ID=$(aws ssm send-command \
