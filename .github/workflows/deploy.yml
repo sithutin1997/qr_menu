@@ -22,6 +22,11 @@ on:
         description: EC2 instance to deploy to, e.g. i-0123456789abcdef0
         required: true
         type: string
+      migrate:
+        description: Apply the image's database migrations before starting it. False for a rollback.
+        required: false
+        type: boolean
+        default: true
       deploy-path:
         description: Folder on the server holding .env and api.env
         required: false
@@ -55,6 +60,7 @@ jobs:
       - name: Run deploy script on the instance
         env:
           DEPLOY_PATH: ${{ inputs.deploy-path }}
+          MIGRATE: ${{ inputs.migrate && '1' || '0' }}
           # This run's token: it stops working when the job ends, and the server logs out after pulling
           GHCR_TOKEN: ${{ github.token }}
           GHCR_USER: ${{ github.actor }}
@@ -63,8 +69,8 @@ jobs:
 
           # The script with its inputs on top, sent as one base64 blob so nothing needs quoting
           {
-            printf 'DEPLOY_PATH=%q\nTAG=%q\nGHCR_USER=%q\nGHCR_TOKEN=%q\nCOMPOSE_B64=%q\n' \
-              "$DEPLOY_PATH" "$TAG" "$GHCR_USER" "$GHCR_TOKEN" "$(base64 -w0 compose.prod.yaml)"
+            printf 'DEPLOY_PATH=%q\nTAG=%q\nMIGRATE=%q\nGHCR_USER=%q\nGHCR_TOKEN=%q\nCOMPOSE_B64=%q\n' \
+              "$DEPLOY_PATH" "$TAG" "$MIGRATE" "$GHCR_USER" "$GHCR_TOKEN" "$(base64 -w0 compose.prod.yaml)"
             cat scripts/server-deploy.sh
           } | base64 -w0 > payload.b64
           jq -n --arg cmd "echo $(cat payload.b64) | base64 -d | bash" \

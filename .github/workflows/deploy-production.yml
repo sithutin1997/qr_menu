@@ -135,5 +135,7 @@ jobs:
     with:
       environment: production
       tag: ${{ needs.prepare.outputs.version }}
+      # A rollback's migrations are already applied, and the database may be past them
+      migrate: ${{ needs.prepare.outputs.mode == 'release' }}
       aws-role-arn: ${{ vars.PROD_AWS_ROLE_ARN }}
       instance-id: ${{ vars.PROD_INSTANCE_ID }}
